@@ -15,7 +15,7 @@ import type { entitlements } from '../lib/entitlements';
 type FixtureResponse = State & {
   revision: number; plan: string; features: string[];
   entitlements: ReturnType<typeof entitlements>; authenticated: boolean;
-  codes: { kind: string; payload: string }[]; order: OrderRecord;
+  codes: { kind: string; payload: string; bytes?: number; included?: number; total?: number }[]; order: OrderRecord; sampleMenuEnabled?: boolean;
   orders: OrderRecord[]; report: OrderReport; nextCursor: string;
   nextPageQuery: string; publicUrl: string; pdfUrl: string; recovery: string;
   error: string; model: string; registered: boolean; url: string;
@@ -64,7 +64,7 @@ void test('owner plan gates are enforced on the server without blocking public b
  h.setPlan('medium');assert.equal((await h.call('reports/orders')).status,200);assert.equal((await h.call('settings/wifi')).status,403);
 });
 
-function harness(features: Array<'orders' | 'promotions'> = ['orders']) {
+function harness(features: Array<'orders' | 'promotions' | 'offlineQr'> = ['orders']) {
   let canonicalUrl: string | undefined = 'https://mesa.menus.test/menu';
   let data: Stored | null = null,
     ownerAccess = true;
@@ -243,20 +243,40 @@ void test('legacy catalogs gain empty modifier groups', () => {
   assert.deepEqual(parsed.dishes[0].modifierGroups, []);
 });
 
-void test('sample replacement requires creator permission, explicit consent and respects the assigned dish cap', async () => {
+void test('preloaded sample menus are retired: new restaurants start empty', async () => {
   const h = harness();
   await h.call('setup', 'POST', { name: 'Mesa', password: 'test-password-123', setupToken: 'setup-secret' });
-  let state = (await h.call('state')).body;
-  assert.equal((await h.call('sample-menu', 'POST', { revision: state.revision, confirm: true })).status, 403);
+  const state = (await h.call('state')).body;
+  assert.equal(state.draft.dishes.length, 0);
+  assert.equal(state.sampleMenuEnabled, false);
   h.setPolicy(40, true);
-  assert.equal((await h.call('sample-menu', 'POST', { revision: state.revision, confirm: false })).status, 400);
-  assert.equal((await h.call('sample-menu', 'POST', { revision: state.revision, confirm: true })).status, 200);
-  state = (await h.call('state')).body;
-  assert.equal(state.draft.dishes.length, 40);
-  assert.equal(state.published, null);
-  assert.equal((await h.call('sample-menu', 'POST', { revision: state.revision - 1, confirm: true })).status, 409);
-  h.setPolicy(1, false);
-  assert.equal((await h.call('draft', 'PUT', { revision: state.revision, catalog: state.draft })).status, 400);
+  assert.equal((await h.call('sample-menu', 'POST', { revision: state.revision, confirm: true })).status, 410);
+  assert.equal((await h.call('state')).body.draft.dishes.length, 0);
+});
+
+void test('offline QR requires the administrator grant and embeds the published menu', async () => {
+  const { h } = await configured();
+  let state = (await h.call('state')).body;
+  assert.equal((await h.call('settings', 'PUT', { revision: state.revision, settings: { ...state.settings, offlineQr: 'both' } })).status, 403);
+  assert.deepEqual((await h.call('qr')).body.codes.map(code => code.kind), ['web']);
+
+  const granted = harness(['orders', 'offlineQr']);
+  await granted.call('setup', 'POST', { name: 'Mesa', password: 'test-password-123', setupToken: 'setup-secret' });
+  state = (await granted.call('state')).body;
+  await granted.call('draft', 'PUT', { revision: state.revision, catalog: demoCatalog });
+  state = (await granted.call('state')).body;
+  assert.equal((await granted.call('settings', 'PUT', { revision: state.revision, settings: { webUrl: 'https://mesa.menus.test/menu', ordersEnabled: true, offlineQr: 'both', offlineQrDescriptions: true } })).status, 200);
+  state = (await granted.call('state')).body;
+  await granted.call('publish', 'POST', { revision: state.revision });
+  const result = (await granted.call('qr')).body;
+  assert.deepEqual(result.codes.map(code => code.kind), ['web', 'offline-hybrid', 'offline-text']);
+  const hybrid = result.codes[1], text = result.codes[2];
+  assert.match(hybrid.payload, /^https:\/\/mesa\.menus\.test\/o\/#1[A-Za-z0-9_-]+$/);
+  assert.ok(hybrid.bytes! <= 2200 && text.bytes! <= 2200);
+  assert.equal(hybrid.included, hybrid.total);
+  assert.match(text.payload, new RegExp(demoCatalog.name.toUpperCase()));
+  assert.doesNotMatch(text.payload + hybrid.payload, /WIFI:|password|clave/i);
+  assert.equal(await decode(text.payload), text.payload, 'the dense text QR stays scannable');
 });
 
 void test('one permanent HTTPS menu QR is produced', async () => {

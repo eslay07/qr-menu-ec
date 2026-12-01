@@ -1091,7 +1091,7 @@ input[type='color'] {
 .wifi-print-only { display: none; }
 @media print {
   .main > .card.qr-print-region { display: block !important; }
-  .qr-print-region > :not(.qr-card) { display: none !important; }
+  .qr-print-region > :not(.qr-card):not(.qr-cards) { display: none !important; }
   .qr-print-region {
     width: 100%; max-width: 180mm; margin: 0 auto;
     padding: 0; border: 0; box-shadow: none;
@@ -1784,4 +1784,47 @@ input[type='color'] {
   .no-photo {
     display: none !important;
   }
+}
+
+/* ---------- QR sin internet ---------- */
+.offline-qr-heading { display: flex; gap: 14px; align-items: flex-start; }
+.offline-qr-icon {
+  flex: none; width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 26px; background: linear-gradient(135deg, #e8f3ec, #d4ebdc); box-shadow: inset 0 0 0 1px #cfe3d6;
+}
+.offline-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 18px 0 14px; }
+.offline-mode {
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: 16px;
+  border: 1.5px solid #e1e6e2; background: #fff; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.offline-mode:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(20, 40, 30, .08); }
+.offline-mode input { position: absolute; opacity: 0; pointer-events: none; }
+.offline-mode:has(input:focus-visible) { outline: 3px solid #9cc7ad; outline-offset: 2px; }
+.offline-mode.selected { border-color: #244130; box-shadow: 0 0 0 3px rgba(36, 65, 48, .12); background: linear-gradient(180deg, #f5faf7, #fff); }
+.offline-mode.selected::after {
+  content: '✓'; position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center; background: #244130; color: #fff; font-size: 12px; font-weight: 800;
+}
+.offline-mode-icon { font-size: 28px; line-height: 1; }
+.offline-mode strong { font-size: 15px; }
+.offline-mode small { color: #5f6a61; line-height: 1.45; }
+.qr-card { position: relative; overflow: hidden; padding-top: 52px; }
+.qr-ribbon {
+  position: absolute; inset: 0 0 auto; padding: 10px 14px; font-size: 12px; font-weight: 800; letter-spacing: .08em;
+  color: #fff; background: linear-gradient(135deg, #244130, #3f7a57);
+}
+.qr-card-hybrid .qr-ribbon { background: linear-gradient(135deg, #6a2bd8, #d1418b); }
+.qr-card-text .qr-ribbon { background: linear-gradient(135deg, #c2410c, #f59e0b); }
+.qr-card-hybrid { border-color: #e4d5fb; }
+.qr-card-text { border-color: #fde3c0; }
+.qr-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.qr-facts span { padding: 4px 10px; border-radius: 99px; background: #f1f4f2; font-size: 12px; font-weight: 600; color: #3d4a41; }
+.qr-partial { font-size: 13px; color: #8a4b0f; background: #fff6e8; border-radius: 10px; padding: 8px 10px; }
+.qr-card-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+@media print {
+  .qr-print-region .qr-cards { display: block; }
+  .qr-print-region .qr-card { margin-bottom: 8mm; padding-top: 16mm; page-break-after: always; break-after: page; }
+  .qr-print-region .qr-card:last-child { page-break-after: auto; break-after: auto; }
+  .qr-ribbon { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .qr-print-region .qr-card-hybrid .qr-image, .qr-print-region .qr-card-text .qr-image { width: 110mm; }
 }

@@ -23,6 +23,7 @@ import { firestoreBearer } from '../../lib/firestore-credentials';
 import { writesFrozen, maintenanceResponse } from '../../lib/write-freeze';
 import { PublicMenuCache } from '../../lib/public-menu-cache';
 import { FirestoreError } from '../../lib/firestore-rest';
+import { offlineViewerResponse } from '../../lib/offline-viewer';
 const menuCaches = new WeakMap<object, PublicMenuCache>();
 function menuCache(env: object) {
   let cache = menuCaches.get(env);
@@ -108,6 +109,11 @@ async function routeRequest(request: Request, env: Env, context: ExecutionContex
     headers.set('Cache-Control', 'no-store');
     headers.set('X-Content-Type-Options', 'nosniff');
     return new Response(response.body, { status: response.status, headers });
+  }
+  // Offline QR viewer: the menu lives in the URL fragment; never touches a database.
+  if (['GET', 'HEAD'].includes(request.method) && (url.pathname === '/o' || url.pathname.startsWith('/o/'))) {
+    const offline = offlineViewerResponse(url.pathname);
+    if (offline) return offline;
   }
   // Static downloads and login shells do not require a database lookup.
   if (['GET', 'HEAD'].includes(request.method) && (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/downloads/') || url.pathname === '/firebase-messaging-sw.js')) return env.ASSETS.fetch(request);
