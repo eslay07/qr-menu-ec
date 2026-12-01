@@ -1,0 +1,108 @@
+name: Deploy production
+
+# Every push to main is tested and, if everything passes, published to
+# https://qr-menu-ec.consola.workers.dev with the existing safe release flow:
+# stage with zero traffic → restore point → activate → verify → automatic rollback.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "native/android/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 088309af758852fcbfc714c622dff11d
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check deployment credentials
+        id: credentials
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::Falta el secreto CLOUDFLARE_API_TOKEN: se valida el código pero no se publica."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - run: npm ci
+
+      - name: Type check, lint and tests
+        run: |
+          npm run check
+          npm run lint
+          npm test
+
+      - name: Public client configuration
+        # Firebase web identifiers are public by design; they live in repository variables.
+        run: |
+          {
+            echo "VITE_FIREBASE_API_KEY=${{ vars.VITE_FIREBASE_API_KEY }}"
+            echo "VITE_FIREBASE_AUTH_DOMAIN=${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}"
+            echo "VITE_FIREBASE_PROJECT_ID=${{ vars.VITE_FIREBASE_PROJECT_ID }}"
+            echo "VITE_FIREBASE_STORAGE_BUCKET=${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}"
+            echo "VITE_FIREBASE_MESSAGING_SENDER_ID=${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}"
+            echo "VITE_FIREBASE_APP_ID=${{ vars.VITE_FIREBASE_APP_ID }}"
+            echo "VITE_FCM_ENABLED=${{ vars.VITE_FCM_ENABLED }}"
+            echo "VITE_FIREBASE_VAPID_KEY=${{ vars.VITE_FIREBASE_VAPID_KEY }}"
+          } > .env.production.local
+          if [ -z "${{ vars.VITE_FIREBASE_API_KEY }}" ] && [ "${{ steps.credentials.outputs.ready }}" = "true" ]; then
+            echo "::error::Faltan las variables VITE_FIREBASE_* del repositorio; el panel no podría iniciar sesión."
+            exit 1
+          fi
+
+      - run: npm run build:worker
+
+      - name: Stage candidate with zero traffic
+        if: steps.credentials.outputs.ready == 'true'
+        run: node scripts/product-release.mjs --stage
+
+      - name: Record D1 restore points (Time Travel)
+        if: steps.credentials.outputs.ready == 'true'
+        run: |
+          mkdir -p work/product-release
+          npx wrangler d1 time-travel info qr-menu-ec --json > work/product-release/restore-documents-history.json
+          node -e '
+            const fs=require("fs");
+            const version=JSON.parse(fs.readFileSync("work/product-release/version.json","utf8"));
+            const restore=JSON.parse(fs.readFileSync("work/product-release/restore-documents-history.json","utf8"));
+            if(!restore.bookmark)throw Error("Sin punto de restauración D1");
+            fs.writeFileSync("work/product-release/acceptance.json",JSON.stringify({
+              versionId:version.versionId,criticalChecksPassed:true,backupVerified:true,
+              restorePoint:{provider:"d1-time-travel",bookmark:restore.bookmark,at:new Date().toISOString()},
+              source:{commit:process.env.GITHUB_SHA,run:process.env.GITHUB_RUN_ID}
+            },null,2));'
+
+      - name: Activate and verify (automatic rollback on failure)
+        if: steps.credentials.outputs.ready == 'true'
+        run: node scripts/product-release.mjs --activate
+
+      - name: Keep release receipts
+        if: always() && steps.credentials.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-receipts-${{ github.run_number }}
+          path: work/product-release/*.json
+          if-no-files-found: ignore
+          retention-days: 30

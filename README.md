@@ -12,6 +12,24 @@ Aceptación más reciente: [cierre técnico y barra inferior del 09-10-2026](doc
 
 Entrega vigente: [informe de producción del 08-10-2026](docs/product-release-2026-10-08.md), [mediciones reproducibles](docs/performance-release-2026-10-08.md) y [guía de incorporación](docs/restaurant-onboarding.md). El informe distingue producción, emulación, Android y limitaciones pendientes.
 
+## QR sin internet
+
+El administrador habilita la función por restaurante («QR sin internet» en el panel central) y el dueño o el administrador eligen en **Compartir** el tipo de código: carta con diseño, carta de texto o ambas. No requiere router, servidor en el local ni datos precargados: la carta publicada viaja dentro del propio QR.
+
+- **Carta con diseño** (`/o/#1…`): la carta va comprimida en el fragmento `#` del enlace, que nunca se envía a ningún servidor ni consulta la base de datos. Muestra los colores del restaurante, monograma, íconos por plato, buscador y contacto. La primera apertura descarga un visor de ~15 KB; después un service worker lo conserva y el QR abre 100 % sin conexión.
+- **Carta de texto**: texto UTF-8 con emojis que cualquier cámara muestra sin datos ni Wi-Fi.
+- Un QR admite ~2 KB: no caben fotos. Si la carta no cabe, primero se omiten descripciones y luego se incluyen los primeros platos de cada categoría; el panel indica cuántos entraron. Volver a generar el QR tras cambiar precios.
+- Cada restaurante nuevo empieza con la carta vacía; la carga de menús de ejemplo fue retirada.
+
+## Actualización automática desde GitHub
+
+Cada push a `main` ejecuta `.github/workflows/deploy-production.yml`: TypeScript, lint, pruebas, build, candidato sin tráfico, punto de restauración D1 (Time Travel), activación verificada y reversión automática si la verificación falla. Requiere en el repositorio:
+
+- Secreto `CLOUDFLARE_API_TOKEN` (Workers Scripts: edición; D1: lectura).
+- Variables `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FCM_ENABLED` y `VITE_FIREBASE_VAPID_KEY` (identificadores públicos del cliente).
+
+Sin el secreto, el flujo valida el código y omite la publicación con un aviso.
+
 ## Desarrollo
 
 Requiere Node 22.13 o superior.
@@ -22,7 +40,7 @@ npm run db:local
 npm run dev
 ```
 
-Rutas principales: `/creator`, `/owner`, `/demo`, `/m/<nombre>/menu`, `/r/<uuid>/menu` y `/order/<token>`. Ejecuta `npm run check`, `npm run lint`, `npm test`, los emuladores, `npm audit --audit-level=high` y `npm run build:worker` antes de desplegar.
+Rutas principales: `/creator`, `/owner`, `/demo`, `/m/<nombre>/menu`, `/r/<uuid>/menu`, `/order/<token>` y `/o/` (visor sin internet). Ejecuta `npm run check`, `npm run lint`, `npm test`, los emuladores, `npm audit --audit-level=high` y `npm run build:worker` antes de desplegar.
 
 Plataforma principal: `https://qr-menu-ec.consola.workers.dev`.
 

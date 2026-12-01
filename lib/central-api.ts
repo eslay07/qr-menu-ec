@@ -48,7 +48,7 @@ type CreatorState = {
 const normalizeFeatures = (features?: string[]) =>
   (features || []).filter(
     (feature): feature is Feature =>
-      feature === 'orders' || feature === 'promotions',
+      feature === 'orders' || feature === 'promotions' || feature === 'offlineQr',
   );
 const creatorId = '__creator__';
 const cookieName = 'qrmenu_creator_session';
@@ -510,7 +510,7 @@ export async function handleCreatorApi(
           name: z.string().trim().min(1).max(80),
           ownerPassword: z.string().min(12).max(128),
           ownerEmail: z.string().check(z.email()).max(254),
-          features: z.array(Feature).max(2).default([]),
+          features: z.array(Feature).max(3).default([]),
         })
         .parse(await requestBody(request));
       const id = crypto.randomUUID(),
@@ -594,7 +594,7 @@ export async function handleCreatorApi(
       const input = z
         .object({
           active: z.boolean(),
-          features: z.array(Feature).max(2),
+          features: z.array(Feature).max(3),
         })
         .parse(await requestBody(request));
       const row = await new ApplicationRepository(env).read(accessMatch[1]);
@@ -623,10 +623,10 @@ export async function handleCreatorApi(
       const state = JSON.parse(row.data) as State;
       if (state.draft.dishes.length > input.maxDishes || (state.published?.catalog.dishes.length || 0) > input.maxDishes)
         return json({ error: 'El nuevo límite es menor que la carta actual o publicada.' }, 400);
-      state.access = { ...state.access, active: state.access?.active !== false, maxDishes: input.maxDishes, sampleMenuEnabled: input.sampleMenuEnabled, ...(input.plan?{plan:input.plan}:{}) };
+      state.access = { ...state.access, active: state.access?.active !== false, maxDishes: input.maxDishes, sampleMenuEnabled: false, ...(input.plan?{plan:input.plan}:{}) };
       const updated = await new ApplicationRepository(env).commit(sampleConfigMatch[1], state, row.revision);
       if (!updated) return json({ error: 'La configuración cambió. Recarga.' }, 409);
-      return json({ maxDishes: input.maxDishes, sampleMenuEnabled: input.sampleMenuEnabled });
+      return json({ maxDishes: input.maxDishes, sampleMenuEnabled: false });
     }
     const hostnameMatch = path.match(
       /^restaurants\/([a-f0-9-]{36})\/hostname$/,

@@ -18,7 +18,7 @@ const singleLine = (max: number) =>
 // Migration-only. New records are always served on the web.
 export const Mode = z.enum(['web', 'local', 'text', 'dual_web_vcard']);
 export type Mode = z.infer<typeof Mode>;
-export const Feature = z.enum(['orders', 'promotions']);
+export const Feature = z.enum(['orders', 'promotions', 'offlineQr']);
 export type Feature = z.infer<typeof Feature>;
 export const Asset = z
   .string()
@@ -235,6 +235,8 @@ export function normalizeCatalog(value: unknown): Catalog {
   });
 }
 
+export const OfflineQrMode = z.enum(['off', 'hybrid', 'text', 'both']);
+export type OfflineQrMode = z.infer<typeof OfflineQrMode>;
 export const Settings = z.object({
   webUrl: z.union([
     z.literal(''),
@@ -247,14 +249,19 @@ export const Settings = z.object({
       }, 'La dirección web debe usar HTTPS.'),
   ]),
   ordersEnabled: z.boolean(),
+  // "QR sin internet": which extra codes the restaurant prints next to the online QR.
+  offlineQr: OfflineQrMode.optional(),
+  offlineQrDescriptions: z.boolean().optional(),
 });
 export type Settings = z.infer<typeof Settings>;
-export const defaultSettings: Settings = { webUrl: '', ordersEnabled: false };
+export const defaultSettings: Settings = { webUrl: '', ordersEnabled: false, offlineQr: 'off', offlineQrDescriptions: true };
 export function normalizeSettings(value: unknown): Settings {
   const raw = (value || {}) as Record<string, unknown>;
   return Settings.parse({
     webUrl: typeof raw.webUrl === 'string' ? raw.webUrl : '',
     ordersEnabled: raw.ordersEnabled === true,
+    offlineQr: OfflineQrMode.safeParse(raw.offlineQr).data ?? 'off',
+    offlineQrDescriptions: raw.offlineQrDescriptions !== false,
   });
 }
 

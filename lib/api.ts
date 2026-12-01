@@ -2,6 +2,7 @@ import { scalarText } from './scalar-text';
 import { z } from 'zod';
 import {commercialPlan,entitlements} from './entitlements';
 import QRCode from 'qrcode';
+import { offlineHybridMenu, offlineTextMenu } from './offline-menu';
 import {
   Catalog,
   CreateOrderInput,
@@ -35,7 +36,6 @@ import {
   type OrderStore,
 } from './orders';
 import { orderPdf } from './order-pdf';
-import { professionalSample } from './sample-menu';
 import type { DomainService } from './domains';
 import type { ActiveSession, AuthSecurity } from './auth-security';
 import type { RestaurantPreferences } from './restaurant-preferences';
@@ -159,7 +159,7 @@ function publicState(
     role,
     features,
     maxDishes: s.access?.maxDishes ?? 150,
-    sampleMenuEnabled: s.access?.sampleMenuEnabled === true,
+    sampleMenuEnabled: false,
     plan: commercialPlan(s.access),
     entitlements: role==='creator'?entitlements({active:true,plan:'premium'}):entitlements(s.access),
     createdAt: s.createdAt,
@@ -619,7 +619,7 @@ export async function handleApi(
         : 'owner';
     const features =
       role === 'creator'
-        ? (['orders', 'promotions'] as Feature[])
+        ? (['orders', 'promotions', 'offlineQr'] as Feature[])
         : opts.grantedFeatures || s.access?.features || [];
     if (path === 'menu' && method === 'GET') {
       if (!s.published)
@@ -938,16 +938,8 @@ export async function handleApi(
       await save();
       return json({ revision: stored.revision + 1 });
     }
-    if (path === 'sample-menu' && method === 'POST') {
-      if (s.access?.sampleMenuEnabled !== true)
-        return json({ error: 'El creador aún no habilitó la carga de ejemplos.' }, 403);
-      const input = z.object({ revision: z.number().int().min(0), confirm: z.literal(true) }).strict().parse(await body(req));
-      if (input.revision !== stored.revision)
-        return json({ error: 'La carta cambió. Recarga antes de reemplazar el borrador.' }, 409);
-      s.draft = Catalog.parse(professionalSample(s.draft.name, s.access?.maxDishes ?? 150));
-      await save();
-      return json({ revision: stored.revision + 1, dishes: s.draft.dishes.length });
-    }
+    // Restaurants always start empty: preloaded sample menus were retired.
+    if (path === 'sample-menu') return json({ error: 'La carga de ejemplos ya no está disponible. Cada cliente crea su propia carta.' }, 410);
     if (path === 'settings' && method === 'PUT') {
       const value = await body(req);
       if (value.revision !== stored.revision)
@@ -958,6 +950,8 @@ export async function handleApi(
           { error: 'El creador debe habilitar Pedidos por QR.' },
           403,
         );
+      if (settings.offlineQr && settings.offlineQr !== 'off' && !features.includes('offlineQr'))
+        return json({ error: 'El administrador debe habilitar el QR sin internet.' }, 403);
       s.settings = settings;
       await save();
       return json({ revision: stored.revision + 1 });
@@ -1123,17 +1117,33 @@ export async function handleApi(
         margin: 4,
         width: 360,
       });
+      const codes: Array<{ kind: 'web' | 'offline-hybrid' | 'offline-text'; label: string; subtitle: string; payload: string; bytes: number; svg: string; included?: number; total?: number; descriptions?: boolean }> = [
+        {
+          kind: 'web',
+          label: 'MENÚ ONLINE',
+          subtitle: 'una dirección permanente',
+          payload,
+          bytes: new TextEncoder().encode(payload).length,
+          svg,
+        },
+      ];
+      const offlineMode = features.includes('offlineQr') ? s.settings.offlineQr || 'off' : 'off';
+      const offlineOptions = { descriptions: s.settings.offlineQrDescriptions !== false };
+      const offlineSvg = (value: string) => QRCode.toString(value, { type: 'svg', errorCorrectionLevel: 'L', margin: 4, width: 420 });
+      const offlineIssues: string[] = [];
+      if (offlineMode === 'hybrid' || offlineMode === 'both') {
+        const hybrid = await offlineHybridMenu(s.published.catalog, new URL(payload).origin, offlineOptions);
+        if (hybrid) codes.push({ kind: 'offline-hybrid', label: 'CARTA SIN INTERNET', subtitle: 'diseño con colores · se guarda en el celular', payload: hybrid.payload, bytes: hybrid.bytes, svg: await offlineSvg(hybrid.payload), included: hybrid.included, total: hybrid.total, descriptions: hybrid.descriptions });
+        else offlineIssues.push('La carta no tiene platos disponibles para el QR sin internet.');
+      }
+      if (offlineMode === 'text' || offlineMode === 'both') {
+        const text = await offlineTextMenu(s.published.catalog, offlineOptions);
+        if (text) codes.push({ kind: 'offline-text', label: 'CARTA DE TEXTO', subtitle: 'abre sin datos en cualquier cámara', payload: text.payload, bytes: text.bytes, svg: await offlineSvg(text.payload), included: text.included, total: text.total, descriptions: text.descriptions });
+        else offlineIssues.push('La carta no tiene platos disponibles para el QR de texto.');
+      }
       return json({
-        codes: [
-          {
-            kind: 'web',
-            label: 'MENÚ ONLINE',
-            subtitle: 'una dirección permanente',
-            payload,
-            bytes: new TextEncoder().encode(payload).length,
-            svg,
-          },
-        ],
+        codes,
+        offlineIssues,
         mode: 'web',
         name: s.published.catalog.name,
         version: s.published.version,

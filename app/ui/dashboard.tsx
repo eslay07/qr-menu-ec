@@ -38,6 +38,7 @@ import PhotoPicker from './photo-picker';
 import OwnerLauncher from './owner-launcher';
 import { useDialogBehavior } from './dialog-behavior';
 import { revealIssue } from './reveal-issue';
+import { OfflineQrSettings, QrCodeCard } from './offline-qr';
 import RestaurantPreferencesPanel from './restaurant-preferences';
 import OwnerNotifications from './owner-notifications';
 import ContactEditor from './contact-editor';
@@ -53,7 +54,6 @@ export default function Dashboard() {
   const base = restaurantBase();
   const [photoBusy, setPhotoBusy] = useState(false);
   const [editorError, setEditorError] = useState('');
-  const [sampleConfirm, setSampleConfirm] = useState(false);
   const [reloadConfirm, setReloadConfirm] = useState(false);
   const [visibleDishes, setVisibleDishes] = useState(30);
   const [tab, setTab] = useState(() => typeof location !== 'undefined' && new URLSearchParams(location.search).has('notification') ? 'Notificaciones' : 'Carta'),
@@ -101,8 +101,8 @@ export default function Dashboard() {
     const bridge = window as Window & { qrMenuHandleBack?: () => boolean };
     bridge.qrMenuHandleBack = () => {
       if (reloadConfirm) { setReloadConfirm(false); return true; }
-      if (editing || sampleConfirm) {
-        if (!busy && !photoBusy) { setEditing(null); setSampleConfirm(false); }
+      if (editing) {
+        if (!busy && !photoBusy) { setEditing(null); }
         return true;
       }
       if (history.state?.ownerDepth > 0) { history.back(); return true; }
@@ -110,7 +110,7 @@ export default function Dashboard() {
       return false;
     };
     return () => { delete bridge.qrMenuHandleBack; };
-  }, [editing, sampleConfirm, reloadConfirm, busy, photoBusy, tab]);
+  }, [editing, reloadConfirm, busy, photoBusy, tab]);
   useEffect(() => {
     let checking = false;
     const check = async () => {
@@ -130,7 +130,7 @@ export default function Dashboard() {
     document.addEventListener('visibilitychange', check);
     return () => { clearInterval(timer); window.removeEventListener('focus', check); document.removeEventListener('visibilitychange', check); };
   }, []);
-  useDialogBehavior(!!editing || sampleConfirm || reloadConfirm, () => { if (reloadConfirm) { setReloadConfirm(false); return; } if (!photoBusy && !busy) { setEditing(null); setSampleConfirm(false); } });
+  useDialogBehavior(!!editing || reloadConfirm, () => { if (reloadConfirm) { setReloadConfirm(false); return; } if (!photoBusy && !busy) { setEditing(null); } });
   useEffect(() => { pendingRef.current = dirty || settingsDirty; }, [dirty, settingsDirty]);
   useEffect(() => {
     if (!message) return;
@@ -488,14 +488,6 @@ export default function Dashboard() {
               </div>
               <div className="actions">
                 <button
-                  className="btn"
-                  disabled={!state.sampleMenuEnabled || busy}
-                  onClick={() => setSampleConfirm(true)}
-                >
-                  Cargar ejemplo profesional
-                </button>
-                {!state.sampleMenuEnabled && <small>El creador puede habilitar esta carga para tu restaurante.</small>}
-                <button
                   className="btn primary"
                   disabled={draft.dishes.length >= (state.maxDishes ?? 150)}
                   onClick={() =>
@@ -602,15 +594,15 @@ export default function Dashboard() {
         {tab === 'Compartir' && state?.businessReady && state.entitlements?.wifi!==false && <RestaurantPreferencesPanel mode="wifi" />}
         {tab === 'Compartir' && (
           <section className="card qr-print-region">
-            <h2>QR permanente del menú</h2>
+            <h2>Códigos QR del menú</h2>
             <p className="muted">
-              Un único QR HTTPS, sin datos de red ni credenciales.
+              QR HTTPS permanente{state.features.includes('offlineQr') && settings.offlineQr && settings.offlineQr !== 'off' ? ' y QR sin internet con la última carta publicada' : ''}. Ningún código contiene credenciales ni datos de red.
             </p>
             <div className="actions">
               <button
                 className="btn primary"
                 disabled={busy}
-                onClick={() => run(async () => setCodes(await api('qr')))}
+                onClick={() => run(async () => { if (settingsDirty) await saveSettings(); setCodes(await api('qr')); })}
               >
                 <QrCode size={16} />
                 Generar QR
@@ -625,32 +617,18 @@ export default function Dashboard() {
                 </button>
               )}
             </div>
-            {codes?.codes.map((code) => (
-              <article className="qr-card" key={code.payload}>
-                <span className="eyebrow">MENÚ ONLINE</span>
-                <h2>{codes.name}</h2>
-                <picture><img
-                  className="qr-image"
-                  src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`}
-                  alt={`QR del menú de ${codes.name}`}
-                /></picture>
-                <strong>Escanea para ver el menú</strong>
-                <small>{code.payload}</small>
-                {printWifi && <div className="wifi-print-only"><strong>{printWifi.name}</strong><p>{printWifi.text}</p></div>}
-                <button
-                  className="btn no-print"
-                  onClick={() =>
-                    download(
-                      `menu-${codes.version}.svg`,
-                      code.svg,
-                      'image/svg+xml',
-                    )
-                  }
-                >
-                  Descargar SVG
-                </button>
-              </article>
-            ))}
+            {codes?.offlineIssues?.map((issue) => <div className="notice warning no-print" key={issue}>{issue}</div>)}
+            <div className="qr-cards">
+              {codes?.codes.map((code) => (
+                <QrCodeCard
+                  key={code.kind}
+                  code={code}
+                  name={codes.name}
+                  wifi={printWifi}
+                  onDownload={() => download(`menu-${code.kind}-${codes.version}.svg`, code.svg, 'image/svg+xml')}
+                />
+              ))}
+            </div>
           </section>
         )}
 
@@ -707,6 +685,14 @@ export default function Dashboard() {
                 </div>
               )}
             </section>
+            <OfflineQrSettings
+              settings={settings}
+              setSettings={(value) => { setSettings(value); setCodes(null); }}
+              enabled={state.features.includes('offlineQr')}
+              dirty={settingsDirty}
+              busy={busy}
+              onSave={() => run(saveSettings)}
+            />
             <section className="card settings-section">
               <h2>Pedidos por QR y reportes</h2>
               {state.features.includes('orders') ? (
@@ -890,18 +876,6 @@ export default function Dashboard() {
         <p id="reload-description">Hay cambios sin guardar. Recargar descartará estos cambios locales y abrirá la versión guardada más reciente. El menú publicado no cambiará.</p>
         <div className="actions"><button type="button" className="btn" onClick={() => setReloadConfirm(false)}>Cancelar</button>
           <button type="button" className="btn danger" onClick={() => location.reload()}>Sí, recargar y descartar</button></div>
-      </dialog></div>}
-      {sampleConfirm && <div className="modal-backdrop" role="presentation"><dialog open className="modal"  aria-modal="true" aria-labelledby="sample-title">
-        <div className="section-title"><h2 id="sample-title">Reemplazar borrador con ejemplos</h2><button className="close-button" disabled={busy} onClick={() => setSampleConfirm(false)}>× Cerrar</button></div>
-        <p>Esto reemplazará todos los platos, categorías y promociones de tu borrador. El menú publicado no cambiará hasta que pulses Publicar.</p>
-        <p>Se cargarán hasta {state.maxDishes ?? 150} platos de muestra. Podrás editar cada uno antes de publicar.</p>
-        <div className="actions"><button type="button" className="btn" onClick={() => setSampleConfirm(false)}>Volver</button>
-          <button type="button" className="btn" onClick={() => run(async () => { const backup = await api('backup'); download('qr-menu-respaldo.json', JSON.stringify(backup)); })}>Descargar respaldo</button>
-          <button type="button" className="btn danger" disabled={busy} onClick={() => run(async () => {
-            await api('sample-menu', 'POST', { revision: state.revision, confirm: true });
-            await loadState(true, 'settings'); setSampleConfirm(false); setVisibleDishes(30);
-            setMessage('Ejemplo cargado en el borrador. Revísalo antes de publicar.');
-          })}>{busy ? 'Cargando…' : 'Sí, reemplazar borrador'}</button></div>
       </dialog></div>}
       {editing && (
         <div className="modal-backdrop" role="presentation">

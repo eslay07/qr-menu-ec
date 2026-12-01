@@ -53,6 +53,7 @@ type ManagedDomain = {
 const featureOptions: { value: Feature; label: string }[] = [
   { value: 'orders', label: 'Pedidos por QR y reportes' },
   { value: 'promotions', label: 'Campañas y precios promocionales' },
+  { value: 'offlineQr', label: 'QR sin internet (carta dentro del QR)' },
 ];
 
 type DomainSettings = {baseHostname:string;status:string};
@@ -640,24 +641,22 @@ function OwnerEmailEditor({ restaurant }: { restaurant: Restaurant }) {
 
 function SampleMenuSettings({ restaurant, onSaved }: { restaurant: Restaurant; onSaved: () => Promise<void> }) {
   const [limit, setLimit] = useState(restaurant.maxDishes);
-  const [enabled, setEnabled] = useState(restaurant.sampleMenuEnabled);
   const [plan,setPlan]=useState(restaurant.plan||'premium');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
-  return <details className="owner-email-editor"><summary>Capacidad y carta de ejemplo</summary>
-    <p>El límite se aplica al guardar, publicar, restaurar y cargar ejemplos. No puede ser menor que una carta existente.</p>
+  return <details className="owner-email-editor"><summary>Capacidad y plan</summary>
+    <p>El límite se aplica al guardar, publicar y restaurar. No puede ser menor que una carta existente. Cada cliente empieza con su carta vacía.</p>
     <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setNotice('');
       try {
-        await creatorApi(`restaurants/${restaurant.id}/sample-config`, 'PUT', { revision: restaurant.revision, maxDishes: limit, sampleMenuEnabled: enabled,plan });
-        await onSaved(); setNotice('Capacidad y ejemplo guardados correctamente.');
+        await creatorApi(`restaurants/${restaurant.id}/sample-config`, 'PUT', { revision: restaurant.revision, maxDishes: limit, sampleMenuEnabled: false,plan });
+        await onSaved(); setNotice('Capacidad y plan guardados correctamente.');
       } catch (error) { setNotice((error as Error).message); }
       finally { setBusy(false); }
     }}>
       <label>Máximo de platos (1 a 150)<input type="number" min={1} max={150} required value={limit} onChange={event => setLimit(Number(event.target.value))} /></label>
       <label>Plan comercial<select value={plan} onChange={event=>setPlan(event.target.value as typeof plan)}><option value="basic">Básico · avisos dentro del panel</option><option value="medium">Medio · push y reportes</option><option value="premium">Premium · WiFi y respaldos programados</option></select></label>
-      <label className="check-label"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Habilitar “Cargar ejemplo profesional”</label>
       <button className="btn primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar capacidad'}</button>
       {notice && <output >{notice}</output>}
     </form>
